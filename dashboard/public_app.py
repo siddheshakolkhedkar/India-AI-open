@@ -9,6 +9,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dashboard.bonus_views import daytime_behaviour, demand_forecast
+from dashboard.chat_widget import render_chat_widget
 from dashboard.components import CSS, hero
 from dashboard.landing import landing_page
 from dashboard.metrics import Filters, filter_operations
@@ -145,46 +146,45 @@ def main():
 
     if page == "Home":
         landing_page(set_page)
-        return
-
-    cities, start, end, band, group = render_filter_bar(operations, first, last, defaults, page)
-
-    filters = Filters(
-        cities=tuple(sorted(cities)) or None,
-        weeks=tuple(range(start, end + 1)),
-        time_bands=None if band == "All IST hours" else (band,),
-        experiment_groups={"All groups": None, "Free delivery": ("free_delivery",), "Control": ("control",)}[group],
-    )
-    scope = f"Release candidate · Dataset weeks {start}–{end} · IST"
-    if page == "Experiment Lab":
-        scope = "Fixed scope · Full post-launch experiment · Intent to treat"
-    elif page == "Demand Forecast":
-        scope = "Fixed scope · All cities and groups · Four weeks after the dataset ends"
-    hero(page, PAGES[page], scope)
-
-    if page == "Experiment Lab":
-        experiment(data)
-        return
-    if page == "Demand Forecast":
-        demand_forecast(data)
-        return
-
-    metrics = summarize(filters, page != "Unit Economics")
-    if page in {"Executive Overview", "Customer Behaviour"} and metrics["distinct_customers"] is None:
-        st.info(
-            f"Exact customer counts and repeat rate are unavailable for weeks {start}–{end}. "
-            "Overlapping exact counts for arbitrary ranges can expose very small groups. "
-            "Choose a range aligned to the four-week blocks shown above. "
-            "Order and financial KPIs still use your selected weeks."
-        )
-    selected = filter_operations(operations, filters)
-    if page == "Executive Overview":
-        overview(selected, filters, metrics, summarize, calendar, filters.weeks, data, public=True)
-    elif page == "Unit Economics":
-        economics(selected, filters, metrics, summarize, calendar, data, public=True)
     else:
-        customer(metrics, data)
-        daytime_behaviour(data)
+        cities, start, end, band, group = render_filter_bar(operations, first, last, defaults, page)
+
+        filters = Filters(
+            cities=tuple(sorted(cities)) or None,
+            weeks=tuple(range(start, end + 1)),
+            time_bands=None if band == "All IST hours" else (band,),
+            experiment_groups={"All groups": None, "Free delivery": ("free_delivery",), "Control": ("control",)}[group],
+        )
+        scope = f"Release candidate · Dataset weeks {start}–{end} · IST"
+        if page == "Experiment Lab":
+            scope = "Fixed scope · Full post-launch experiment · Intent to treat"
+        elif page == "Demand Forecast":
+            scope = "Fixed scope · All cities and groups · Four weeks after the dataset ends"
+        hero(page, PAGES[page], scope)
+
+        if page == "Experiment Lab":
+            experiment(data)
+        elif page == "Demand Forecast":
+            demand_forecast(data)
+        else:
+            metrics = summarize(filters, page != "Unit Economics")
+            if page in {"Executive Overview", "Customer Behaviour"} and metrics["distinct_customers"] is None:
+                st.info(
+                    f"Exact customer counts and repeat rate are unavailable for weeks {start}–{end}. "
+                    "Overlapping exact counts for arbitrary ranges can expose very small groups. "
+                    "Choose a range aligned to the four-week blocks shown above. "
+                    "Order and financial KPIs still use your selected weeks."
+                )
+            selected = filter_operations(operations, filters)
+            if page == "Executive Overview":
+                overview(selected, filters, metrics, summarize, calendar, filters.weeks, data, public=True)
+            elif page == "Unit Economics":
+                economics(selected, filters, metrics, summarize, calendar, data, public=True)
+            else:
+                customer(metrics, data)
+                daytime_behaviour(data)
+
+    render_chat_widget(data, summarize)
 
 
 if __name__ == "__main__":
