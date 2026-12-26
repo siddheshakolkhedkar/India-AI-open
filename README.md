@@ -63,3 +63,7 @@ python -m src.export_public_dashboard
 ```
 
 The build creates a private DuckDB database and reports that can include source examples and finer-grained results. Keep the working copy private. Review the [release notes](RELEASE_NOTES.md) and [AI usage log](AI_USAGE.md) before sharing the sanitized package.
+
+## Live Dashboard
+
+[Open Zippto Night Owl](https://india-ai-open-irajmp49tb7zadeszykncb.streamlit.app/)
