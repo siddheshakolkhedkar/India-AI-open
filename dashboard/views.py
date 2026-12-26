@@ -9,7 +9,7 @@ import streamlit as st
 
 from dashboard.components import (
     BAND_COLORS, CARD, CYAN, GREEN, RED, VIOLET, bars, cards, chart, heading,
-    indian, midnight_summary, percentage, percent_value, pvalue, rupee, takeaway, tone, waterfall,
+    indian, midnight_summary, percentage, percent_value, pvalue, rupee, section_header, takeaway, tone, waterfall,
 )
 from dashboard.metrics import Filters
 
@@ -95,7 +95,8 @@ def overview(selected, filters, metrics, summarize, calendar, weeks, data, *, pu
                  f"in contribution, or {rupee(metrics['contribution_per_order'], 2)} per order.")
     elif metrics["idle_store_cost"]:
         takeaway(f"Scheduled idle store costs were {rupee(metrics['idle_store_cost'], 2)} in this selection.")
-    left, right = st.columns([1.65, 1], gap="medium")
+    section_header("Demand & Profitability Trends", "Weekly order volume and night-vs-day contribution per order")
+    left, right = st.columns([1.65, 1], gap="large")
     with left, st.container(border=True):
         heading("Weekly demand", "Delivered orders by dataset week and time band")
         demand = selected.groupby(["week_number", "time_band"])["delivered_orders"].sum()
@@ -117,7 +118,8 @@ def overview(selected, filters, metrics, summarize, calendar, weeks, data, *, pu
         chart(bars([band for band, _ in rows], values, money=True, direct=True),
               key="overview_bands", currency_values=values)
     cities, _ = selected_dimensions(selected, calendar, filters)
-    left, right = st.columns([1, 1.35], gap="medium")
+    section_header("Regional Performance", "City-level final contribution and weekly demand distribution")
+    left, right = st.columns([1, 1.35], gap="large")
     with left, st.container(border=True):
         heading("City contribution", "Total final contribution for the selected period")
         rows = breakdown(cities, filters, "cities", summarize)
@@ -138,12 +140,13 @@ def overview(selected, filters, metrics, summarize, calendar, weeks, data, *, pu
             demand = demand.reindex(index=weeks, columns=hours, fill_value=0).fillna(0)
             x, y, tooltip = [f"{h:02d}:00" for h in hours], [f"W{w}" for w in weeks], "%{y} · %{x} IST"
         fig = go.Figure(go.Heatmap(z=demand.to_numpy(), x=x,
-                                   y=y, colorscale=[[0, CARD], [.5, "#4A38A0"], [1, CYAN]],
+                                   y=y, colorscale=[[0, "#F1F5F9"], [.5, "#818CF8"], [1, VIOLET]],
                                    hovertemplate=tooltip + "<br>%{z} orders<extra></extra>",
                                    colorbar=dict(thickness=12, title="Orders", tickfont=dict(size=12))))
         fig.update_xaxes(nticks=9)
         fig.update_yaxes(autorange="reversed")
         chart(fig, key="overview_hours")
+    section_header("Detailed Drill-Down", "Inspect weekly or store-level totals for a selected city")
     with st.container(border=True):
         if public:
             heading("City to week drill-down", "Weekly totals within the selected IST band and experiment group.")
@@ -167,12 +170,12 @@ def overview(selected, filters, metrics, summarize, calendar, weeks, data, *, pu
 
 def economics(selected, filters, metrics, summarize, calendar, data, *, public=False):
     cards([
+        ("Final contribution", rupee(metrics["final_contribution"], 2), "Variable CM less fixed costs",
+         tone(metrics["final_contribution"])),
         ("Net revenue", rupee(metrics["net_revenue"], 2), "Posted Phase 4 revenue", ""),
         ("Variable CM", rupee(metrics["variable_cm"], 2), "Revenue less rider and packaging", tone(metrics["variable_cm"])),
         ("Fixed store cost", rupee(metrics["total_fixed_store_cost"], 2), "Allocated plus eligible idle costs", ""),
-        ("Final contribution", rupee(metrics["final_contribution"], 2), "Variable CM less fixed costs",
-         tone(metrics["final_contribution"])),
-    ])
+    ], feature_first=True)
     empty_state(metrics)
     if metrics["total_fixed_store_cost"]:
         takeaway(f"Fixed store costs of {rupee(metrics['total_fixed_store_cost'], 2)} left "
@@ -182,7 +185,8 @@ def economics(selected, filters, metrics, summarize, calendar, data, *, public=F
                  "in variable contribution per order. The selection carries no fixed store cost.")
     if metrics["unassigned_idle_store_cost"]:
         st.caption(f"Unassigned idle costs in the wider store-night scope: {rupee(metrics['unassigned_idle_store_cost'], 2)}.")
-    left, right = st.columns([1.28, 1], gap="medium")
+    section_header("Revenue & Cost Structure", "Bridge from net revenue to final contribution")
+    left, right = st.columns([1.28, 1], gap="large")
     with left, st.container(border=True):
         heading("Revenue to contribution", "Filtered INR · shared costs counted once")
         steps = (metrics["net_revenue"], -metrics["rider_cost"], -metrics["packaging_cost"],
@@ -194,10 +198,11 @@ def economics(selected, filters, metrics, summarize, calendar, data, *, public=F
         heading("Cost breakdown", "Variable expenses and fixed store costs")
         values = [metrics[key] for key in ("rider_cost", "packaging_cost", "allocated_store_cost", "idle_store_cost")]
         chart(bars(["Riders", "Packaging", "Allocated fixed", "Idle fixed"], values, money=True,
-                   horizontal=True, direct=True, colors=[CYAN, "#67A9EB", VIOLET, "#A699D8"]),
+                   horizontal=True, direct=True, colors=[CYAN, "#38BDF8", VIOLET, "#818CF8"]),
               key="econ_cost", currency_values=values, horizontal=True)
     cities, _ = selected_dimensions(selected, calendar, filters)
-    left, right = st.columns([1, 1], gap="medium")
+    section_header("City & Time-Band Breakdown", "Filtered contribution by city and IST time band")
+    left, right = st.columns([1, 1], gap="large")
     with left, st.container(border=True):
         heading("City profitability", "Filtered final contribution by city")
         rows = breakdown(cities, filters, "cities", summarize)
@@ -217,11 +222,11 @@ def economics(selected, filters, metrics, summarize, calendar, data, *, public=F
             visible = selected if city == "All selected cities" else selected.loc[selected["city"].eq(city)]
             _, stores = selected_dimensions(visible, calendar, store_filter)
             store_table(breakdown(stores, store_filter, "stores", summarize), max_height=225)
-    st.subheader("Break-even & sensitivity")
-    st.caption("Fixed scope · published full post-launch night window. Operational filters leave these estimates unchanged.")
+    section_header("Break-Even & Demand Sensitivity",
+                   "Fixed scope · published full post-launch night window (unaffected by operational filters)")
     model = data("break_even.parquet")
     scenario = data("demand_sensitivity.parquet").sort_values("growth_pct")
-    left, right = st.columns([1, 1.4], gap="medium")
+    left, right = st.columns([1, 1.4], gap="large")
     with left, st.container(border=True):
         heading("Break-even demand", "Orders per enabled store-night")
         scope = st.selectbox("Break-even scope", ["Overall", "City"] if public else ["Overall", "City", "Store"],
@@ -261,16 +266,17 @@ def experiment(data):
     primary = effects.loc[effects.family.eq("primary")].set_index("outcome_id")
     orders, cm = primary.loc["night_orders"], primary.loc["night_variable_cm"]
     cards([
-        ("Night orders / user", indian(orders.treatment, 6), f"Free delivery · control {indian(orders.control, 6)}", ""),
         ("Night order lift", percent_value(orders.relative_lift_pct, 3), "Relative to control", tone(orders.effect)),
+        ("Night orders / user", indian(orders.treatment, 6), f"Free delivery · control {indian(orders.control, 6)}", ""),
         ("Night variable CM / user", rupee(cm.treatment, 2), f"Free delivery · control {rupee(cm.control, 2)}", ""),
         ("Night variable CM effect", rupee(cm.effect, 2), "Treatment minus control", tone(cm.effect)),
-    ])
+    ], feature_first=True)
     takeaway(f"Free delivery's night order lift was {percent_value(orders.relative_lift_pct, 3)}, "
              f"with a {rupee(cm.effect, 2)} change in night variable contribution per assigned user.",
              scope="Fixed scope · Full experiment")
     st.caption(f"{indian(orders.treatment_n)} assigned to free delivery · {indian(orders.control_n)} assigned to control · all assigned users")
-    left, right = st.columns([1, 1.15], gap="medium")
+    section_header("Primary Effects & Weekly Dynamics", "Point estimates, 95% intervals, and weekly novelty trends")
+    left, right = st.columns([1, 1.15], gap="large")
     with left, st.container(border=True):
         heading("Treatment effect", "Point estimate and 95% interval · treatment minus control")
         options = effects.loc[effects.family.isin(["primary", "secondary"]), "outcome_id"].tolist()
@@ -287,7 +293,7 @@ def experiment(data):
             customdata=[[pretty(row.effect), pretty(row.ci_low), pretty(row.ci_high)]],
             hovertemplate="Effect %{customdata[0]}<br>95% CI %{customdata[1]} to %{customdata[2]}<extra></extra>",
         ))
-        fig.add_vline(x=0, line_color="#8696B2", line_dash="dot")
+        fig.add_vline(x=0, line_color="#94A3B8", line_dash="dot")
         fig.update_xaxes(title_text=row.unit, range=[min(0, row.ci_low) - max(abs(row.effect) * .15, .001),
                                                     max(0, row.ci_high) + max(abs(row.effect) * .15, .001)])
         fig.update_yaxes(showticklabels=False)
@@ -309,10 +315,10 @@ def experiment(data):
         fig.add_scatter(x=x, y=weekly[f"{prefix}_ci_low"], showlegend=False, mode="lines",
                         line=dict(width=0), hoverinfo="skip")
         fig.add_scatter(x=x, y=weekly[f"{prefix}_ci_high"], showlegend=False, mode="lines", fill="tonexty",
-                        fillcolor="rgba(139,92,246,.22)", line=dict(width=0), hoverinfo="skip")
+                        fillcolor="rgba(79,70,229,0.16)", line=dict(width=0), hoverinfo="skip")
         fig.add_scatter(x=x, y=weekly[f"{prefix}_effect"], showlegend=False, mode="lines+markers",
                         line=dict(color=VIOLET, width=3), hovertemplate="Week %{x}<br>Effect %{y:.4f}<extra></extra>")
-        fig.add_hline(y=0, line_color="#8696B2", line_dash="dot")
+        fig.add_hline(y=0, line_color="#94A3B8", line_dash="dot")
         fig.update_xaxes(dtick=1, title_text="Post-launch week")
         fig.update_yaxes(title_text=unit)
         chart(fig, key="experiment_novelty", height=220,
@@ -321,7 +327,9 @@ def experiment(data):
         match = test.loc[test["test"].eq("late_minus_early") & test.outcome_id.eq(prefix)].iloc[0]
         change = rupee(match.effect, 2) if prefix == "variable_cm" else indian(match.effect, 4)
         st.caption(f"Late minus early: {change} · Holm p {pvalue(match.adjusted_p_value)}")
-    left, right = st.columns([1.35, 1], gap="medium")
+    section_header("Financial Decomposition & Randomization Balance",
+                   "Per-user margin drivers and baseline covariate balance")
+    left, right = st.columns([1.35, 1], gap="large")
     with left, st.container(border=True):
         heading("Incremental financial impact", "INR per assigned user · treatment minus control")
         finance = effects.loc[effects.family.eq("financial_decomposition")].set_index("outcome_id")["effect"]
@@ -351,6 +359,8 @@ def experiment(data):
         chart(fig, key="experiment_balance")
         srm = data("randomization_balance.csv").loc[lambda frame: frame.section.eq("allocation")].iloc[0]
         st.caption(f"50:50 assignment diagnostic · p {pvalue(srm.p_value)}")
+    section_header("Statistical Significance Summary",
+                   "Holm for primary outcomes · Benjamini–Hochberg for exploratory outcomes")
     with st.container(border=True):
         heading("Statistical significance", "Holm for primary outcomes · Benjamini–Hochberg for exploratory outcomes")
         table = estimates.reset_index()[["outcome", "family", "unit", "effect", "ci_low", "ci_high",
@@ -366,13 +376,13 @@ def experiment(data):
 def customer(metrics, data):
     customer_available = metrics["distinct_customers"] is not None
     cards([
+        ("Repeat rate", percentage(metrics["repeat_rate"]) if customer_available else "Unavailable",
+         "Within the selected filter context", ""),
         ("Distinct customers", indian(metrics["distinct_customers"]) if customer_available else "Unavailable",
          "At least one selected delivery", ""),
         ("Repeat customers", indian(metrics["repeat_customers"]) if customer_available else "Unavailable",
          "At least two selected deliveries", ""),
-        ("Repeat rate", percentage(metrics["repeat_rate"]) if customer_available else "Unavailable",
-         "Within the selected filter context", ""),
-    ])
+    ], feature_first=True)
     empty_state(metrics)
     if metrics["distinct_customers"]:
         takeaway(f"{indian(metrics['repeat_customers'])} of {indian(metrics['distinct_customers'])} selected customers "
@@ -386,9 +396,9 @@ def customer(metrics, data):
         else:
             st.caption("Customer frequency is unavailable for this week range.")
         st.caption("The frequency view separates one delivery from two or more.")
-    st.subheader("Night retention & engagement")
-    st.caption("Fixed scope · full eight-week experiment. Cohorts reflect first observed night activity while the offer was active.")
-    picker, inactive = st.columns([1.5, 1], gap="medium")
+    section_header("Night Retention & Engagement",
+                   "Fixed scope · full eight-week experiment. Cohorts reflect first observed night activity.")
+    picker, inactive = st.columns([1.5, 1], gap="large")
     with picker:
         scope = st.radio("Experiment cohort", list(ARM_NAMES), format_func=ARM_NAMES.get, horizontal=True, key="retention_scope")
     retention = data("retention_cohorts.csv").loc[lambda rows: rows.scope.eq(scope)]
@@ -406,10 +416,10 @@ def customer(metrics, data):
         heading("Retention cohorts", "Blank cells fall beyond the observation window.")
         fig = go.Figure(go.Heatmap(
             x=[f"+{col}" for col in values.columns], y=[f"W{i}" for i in values.index], z=values.to_numpy(),
-            text=labels, texttemplate="%{text}", textfont=dict(size=12, color="#F5F8FF"), hoverongaps=False,
+            text=labels, texttemplate="%{text}", textfont=dict(size=12, color="#0F172A"), hoverongaps=False,
             customdata=[[[percentage(v, 2), indian(n)] for v, n in zip(row, counts)]
                         for row, counts in zip(values.to_numpy(), eligible.to_numpy())],
-            zmin=0, zmax=1, colorscale=[[0, CARD], [.45, "#503B9B"], [1, "#118BA2"]],
+            zmin=0, zmax=1, colorscale=[[0, "#F1F5F9"], [.5, "#C7D2FE"], [1, "#818CF8"]],
             colorbar=dict(tickformat=".0%", thickness=10),
             hovertemplate="Cohort %{y} · %{x}<br>%{customdata[0]} retained · %{customdata[1]} eligible<extra></extra>",
         ))

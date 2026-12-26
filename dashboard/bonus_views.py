@@ -4,7 +4,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from dashboard.components import CYAN, INK, VIOLET, cards, chart, heading, indian, rupee, takeaway, tone
+from dashboard.components import CYAN, INK, VIOLET, cards, chart, heading, indian, rupee, section_header, takeaway, tone
 
 
 DAY_METRICS = {
@@ -32,9 +32,8 @@ def daytime_behaviour(data):
     effects = effects.set_index(["metric", "section"])
     day = effects.loc["day_orders"]
     ambiguous = (day.ci_low.le(0) & day.ci_high.ge(0)).all()
-    st.subheader("Daytime behaviour and cannibalization")
-    st.caption("Fixed scope · All assigned customers and cities · Eight weeks before and after launch. "
-               "Includes customers with zero orders. Sidebar filters leave this analysis unchanged.")
+    section_header("Daytime Behaviour & Cannibalization",
+                   "Fixed scope · all assigned customers and cities · eight weeks before and after launch")
     takeaway(
         ("Evidence of daytime cannibalization is inconclusive. " if ambiguous else
          "The adopter comparison describes an association. ")
@@ -51,7 +50,7 @@ def daytime_behaviour(data):
                             line=dict(color=color, width=3), marker=dict(size=6), customdata=series.week_start,
                             hovertemplate="%{customdata}<br>%{y:.3f} day orders / customer<extra>%{fullData.name}</extra>")
         first_post = trends.loc[trends.phase.eq("post"), "week_number"].min()
-        fig.add_vline(x=first_post - .5, line_color="#8494B1", line_dash="dot")
+        fig.add_vline(x=first_post - .5, line_color="#94A3B8", line_dash="dot")
         fig.update_layout(showlegend=True)
         fig.update_xaxes(title_text="Dataset week · Night delivery starts at the dotted line", dtick=1)
         fig.update_yaxes(title_text="Day orders / customer", tickformat=".2f")
@@ -90,7 +89,7 @@ def forecast_chart(daily):
     actual = daily.loc[daily.series.eq("actual")]
     forecast = daily.loc[daily.series.eq("forecast")]
     fig = go.Figure()
-    for level, fill in ((95, "rgba(139,92,246,.14)"), (80, "rgba(139,92,246,.32)")):
+    for level, fill in ((95, "rgba(79,70,229,0.10)"), (80, "rgba(79,70,229,0.22)")):
         fig.add_scatter(x=forecast.date_ist, y=forecast[f"lower_{level}"], mode="lines",
                         line=dict(width=0), showlegend=False, hoverinfo="skip")
         fig.add_scatter(x=forecast.date_ist, y=forecast[f"upper_{level}"], mode="lines",
@@ -102,7 +101,7 @@ def forecast_chart(daily):
                     line=dict(color=VIOLET, width=3, dash="dash"),
                     hovertemplate="%{x|%d %b}<br>%{y:,.1f} forecast<extra></extra>")
     fig.add_scatter(x=daily.date_ist, y=daily.break_even_orders, name="Break-even", mode="lines",
-                    line=dict(color="#E8C184", width=2, dash="dot"),
+                    line=dict(color="#F59E0B", width=2.2, dash="dot"),
                     hovertemplate="%{x|%d %b}<br>%{y:,.1f} to break even<extra></extra>")
     fig.update_layout(showlegend=True)
     fig.update_xaxes(title_text="Delivery date (IST)", type="date", tickformat="%d %b")
@@ -129,14 +128,17 @@ def demand_forecast(data):
         ("Demand shortfall" if gap >= 0 else "Demand surplus", indian(abs(gap), 1),
          "Night deliveries relative to break-even", tone(-gap)),
         ("Orders / store-night", indian(orders_per_night, 2), "Across enabled store-nights", ""),
-    ])
+    ], feature_first=True)
     takeaway(f"{winner.label} had the lowest selection WAPE ({winner.selection_wape_pct:.2f}%). "
              f"Projected demand averages {indian(orders_per_night, 2)} orders per store-night, "
              f"against a break-even requirement of {indian(break_even_rate, 2)}.", scope="Fixed-scope forecast")
+    section_header("Four-Week Demand Projection", "All cities and groups · IST night deliveries")
     with st.container(border=True):
-        heading("Historical demand and forecast", "All cities and groups · IST night deliveries")
-        chart(forecast_chart(daily), key="demand_forecast", height=375)
+        heading("Historical demand and forecast", "With 80% and 95% simulated prediction intervals")
+        chart(forecast_chart(daily), key="demand_forecast", height=385)
 
+    section_header("Weekly Financial Projections & Model Benchmark",
+                   "Simulated weekly demand intervals and rolling WAPE accuracy comparison")
     with st.container(border=True):
         heading("Weekly forecast and financial projections", "Demand intervals come from simulated weekly totals.")
         rows = []
@@ -157,7 +159,7 @@ def demand_forecast(data):
     with st.container(border=True):
         heading("Model comparison", "WAPE measures absolute error relative to actual order volume. Lower is better.")
         fig = go.Figure()
-        for (label, series), color in zip(scores.groupby("label", sort=False), (VIOLET, CYAN, "#E8C184", "#91A2C3")):
+        for (label, series), color in zip(scores.groupby("label", sort=False), (VIOLET, CYAN, "#F59E0B", "#94A3B8")):
             horizons = [f"{h} days" if h < 28 else "28-day holdout" for h in series.horizon_days]
             fig.add_bar(x=horizons, y=series.wape_pct, name=label, marker_color=color,
                         text=[f"{value:.2f}%" for value in series.wape_pct], textposition="outside",
