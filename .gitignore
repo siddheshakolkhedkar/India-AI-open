@@ -1,0 +1,22 @@
+# Private source data and generated analyst artifacts
+/data/raw/
+/data/processed/
+*.duckdb
+*.duckdb.*
+*.zip
+**/customer_patterns.parquet
+**/store_nights.parquet
+**/store_unit_economics.csv
+**/hourly_unit_economics.csv
+
+# Local configuration, secrets, and caches
+.env
+.env.*
+/.streamlit/secrets.toml
+/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
