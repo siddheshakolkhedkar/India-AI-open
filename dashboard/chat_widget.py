@@ -24,16 +24,23 @@ def _format_inline_bold(text: str) -> str:
     return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped).replace("\n", "<br>")
 
 
-def _submit_question(question: str, data: Callable[[str], pd.DataFrame], summarize: Callable[[Filters, bool], dict]) -> None:
-    q = question.strip()
-    if not q:
-        return
-    history = st.session_state.setdefault("chat_history", [])
-    reply, mode = ask_zippto(q, data, summarize)
-    history.append({"role": "user", "text": q, "mode": ""})
-    history.append({"role": "bot", "text": reply, "mode": mode})
+def _queue_question(question: str | None = None) -> None:
+    st.session_state["chat_pending"] = (
+        question if question is not None else st.session_state.get("chat_text_input", "")
+    ).strip()
 
 
+def _render_message(msg: dict) -> None:
+    if msg["role"] == "user":
+        html = f'<div class="chat-msg-user">{escape(msg["text"])}</div>'
+    else:
+        body = _format_inline_bold(msg["text"])
+        meta = f'<div class="chat-msg-meta">{escape(msg["mode"])}</div>' if msg.get("mode") else ""
+        html = f'<div class="chat-msg-bot">{body}{meta}</div>'
+    st.markdown(html, unsafe_allow_html=True)
+
+
+@st.fragment
 def render_chat_widget(
     data: Callable[[str], pd.DataFrame],
     summarize: Callable[[Filters, bool], dict],
@@ -55,41 +62,35 @@ def render_chat_widget(
                 st.button("✕", key="chat_close_btn", on_click=_close_chat, width="stretch")
 
             history = st.session_state["chat_history"]
+            question = st.session_state.pop("chat_pending", "")
+            if question:
+                history.append({"role": "user", "text": question, "mode": ""})
             if not history:
                 st.caption("Ask about orders, GMV, unit economics, cities, the free-delivery experiment, retention, or forecasting.")
                 for idx, suggestion in enumerate(SUGGESTED_QUESTIONS):
-                    if st.button(suggestion, key=f"chat_suggest_{idx}", width="stretch"):
-                        _submit_question(suggestion, data, summarize)
-                        st.rerun()
+                    st.button(suggestion, key=f"chat_suggest_{idx}", width="stretch",
+                              on_click=_queue_question, args=(suggestion,))
             else:
-                for msg in history[-8:]:
-                    if msg["role"] == "user":
-                        st.markdown(
-                            f'<div class="chat-msg-user">{escape(msg["text"])}</div>',
-                            unsafe_allow_html=True,
-                        )
-                    else:
-                        body = _format_inline_bold(msg["text"])
-                        meta = f'<div class="chat-msg-meta">{escape(msg["mode"])}</div>' if msg.get("mode") else ""
-                        st.markdown(
-                            f'<div class="chat-msg-bot">{body}{meta}</div>',
-                            unsafe_allow_html=True,
-                        )
+                visible_before_reply = 7 if question else 8
+                for msg in history[-visible_before_reply:]:
+                    _render_message(msg)
+                if question:
+                    reply, mode = ask_zippto(question, data, summarize)
+                    response = {"role": "bot", "text": reply, "mode": mode}
+                    history.append(response)
+                    _render_message(response)
 
             with st.form("chat_input_form", clear_on_submit=True):
                 in_col, btn_col = st.columns([3.2, 1], gap="small")
                 with in_col:
-                    user_text = st.text_input(
+                    st.text_input(
                         "Ask a question",
                         placeholder="Ask about orders, cities, margins…",
                         label_visibility="collapsed",
                         key="chat_text_input",
                     )
                 with btn_col:
-                    submitted = st.form_submit_button("Ask", width="stretch")
-                if submitted and user_text.strip():
-                    _submit_question(user_text, data, summarize)
-                    st.rerun()
+                    st.form_submit_button("Ask", width="stretch", on_click=_queue_question)
 
     with st.container(key="chat_launcher"):
         icon = "✕" if st.session_state["chat_open"] else "💬"

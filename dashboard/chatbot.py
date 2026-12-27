@@ -13,7 +13,6 @@ import streamlit as st
 
 from dashboard.components import compact_rupee, indian, percent_value, percentage, pvalue, rupee
 from dashboard.metrics import Filters
-from dashboard.public_data import CUSTOMER_BOUNDARIES
 
 try:
     from google import genai
@@ -24,6 +23,10 @@ DEFAULT_MODEL = "gemini-helium"
 MAX_QUESTION_CHARS = 400
 MAX_REQUESTS_PER_SESSION = 20
 MIN_SECONDS_BETWEEN_REQUESTS = 1.2
+API_TIMEOUT_SECONDS = 3.0
+API_BUDGET_SECONDS = 5.0
+MAX_API_ATTEMPTS = 2
+RETRYABLE_STATUS_CODES = {500, 502, 503, 504}
 
 CITIES = ("Bengaluru", "Mumbai", "Gurugram", "Hyderabad")
 CITY_ALIASES = {
@@ -46,9 +49,9 @@ SUGGESTED_QUESTIONS = [
 ]
 
 SYSTEM_INSTRUCTION = (
-    "You are Ask Zippto, an analytical assistant for the Zippto Night Owl dashboard. "
-    "Answer concisely in 2–4 sentences using ONLY the validated figures and analysis scope provided. "
-    "Never invent, estimate, or alter any number. Always state the analysis scope."
+    "Interpret the supplied validated Zippto results in one or two qualitative sentences. "
+    "The dashboard displays the validated answer and scope separately. Avoid numbers, "
+    "new factual claims and causal interpretations beyond the supplied evidence."
 )
 
 
@@ -141,6 +144,68 @@ def _format_grounded(result: GroundedResult) -> str:
     return f"{result.answer}\n\n**Scope:** {result.scope}"
 
 
+def _question_key(question: str) -> str:
+    return " ".join(question.casefold().split()).rstrip("?!.,")
+
+
+SUGGESTED_KEYS = frozenset(map(_question_key, SUGGESTED_QUESTIONS))
+
+
+def _interpretation_focus(question: str) -> str | None:
+    key = _question_key(question)
+    if key in SUGGESTED_KEYS:
+        return None
+    if re.search(r"\b(recommend(?:ations?)?|should (?:we|zippto)|trade[- ]offs?|decision|how (?:can|could) (?:we|zippto))\b", key):
+        return "Explain the decision trade-offs and what the evidence leaves uncertain."
+    if re.search(r"\b(why|interpret(?:ation)?|implications?|what (?:does|do) .+ mean|how .+ (?:affect|explain))\b", key):
+        return "Explain what the validated findings imply and where the evidence is limited."
+    return None
+
+
+@st.cache_resource(scope="session", max_entries=1, show_spinner=False, on_release=lambda client: client.close())
+def _gemini_client(api_key: str):
+    return genai.Client(api_key=api_key, http_options={
+        "timeout": int(API_TIMEOUT_SECONDS * 1000),
+        "retry_options": {"attempts": 1},
+    })
+
+
+def _gemini_interpretation(client, model: str, prompt: str) -> str:
+    state = st.session_state
+    deadline = time.monotonic() + API_BUDGET_SECONDS
+    for attempt in range(MAX_API_ATTEMPTS):
+        count = state.get("chat_api_requests", 0)
+        if count >= MAX_REQUESTS_PER_SESSION:
+            break
+        now = time.monotonic()
+        delay = max(0.0, MIN_SECONDS_BETWEEN_REQUESTS - (now - state.get("chat_last_request_ts", float("-inf"))))
+        if now + delay >= deadline:
+            break
+        if delay:
+            time.sleep(delay)
+        now = time.monotonic()
+        timeout = min(API_TIMEOUT_SECONDS, deadline - now)
+        if timeout <= 0:
+            break
+        state["chat_last_request_ts"] = now
+        state["chat_api_requests"] = count + 1
+        try:
+            result = client.interactions.create(
+                model=model, input=prompt, system_instruction=SYSTEM_INSTRUCTION, store=False,
+                timeout=timeout, automatic_continuation=False,
+            )
+        except Exception as error:
+            status = getattr(error, "status_code", None) or getattr(error, "code", None)
+            if attempt == MAX_API_ATTEMPTS - 1 or status not in RETRYABLE_STATUS_CODES:
+                break
+        else:
+            text = (result.output_text or "").strip()
+            if time.monotonic() <= deadline and getattr(result, "status", "completed") == "completed":
+                return text if not any(char.isnumeric() for char in text) else ""
+            break
+    return ""
+
+
 def answer_question_deterministic(
     question: str,
     data: Callable[[str], pd.DataFrame],
@@ -168,10 +233,6 @@ def answer_question_deterministic(
 
     # 1. Demand Forecast & Break-Even
     if re.search(r"\b(forecast(?:ed|ing)?|predict(?:ed|ion)?|projection|projected|wape|holdout|shortfall|break[- ]?even)\b", lower):
-        weekly = data("weekly_forecast.csv").sort_values("forecast_week")
-        scores = data("forecast_model_comparison.csv").sort_values(["selection_rank", "horizon_days"])
-        overall_be = data("break_even.parquet").loc[lambda r: r.scope.eq("Overall")].iloc[0]
-
         if re.search(r"\bbreak[- ]?even\b", lower) and not re.search(r"\b(forecast(?:ed|ing)?|predict(?:ed|ion)?|projection|projected|wape)\b", lower):
             be_model = data("break_even.parquet")
             if filters.cities and len(filters.cities) == 1:
@@ -179,7 +240,7 @@ def answer_question_deterministic(
                 row = be_model.loc[be_model["scope"].eq("City") & be_model["city"].eq(city)].iloc[0]
                 be_scope = f"Fixed scope · Post-launch nights · {city}"
             else:
-                row = overall_be
+                row = be_model.loc[be_model.scope.eq("Overall")].iloc[0]
                 be_scope = "Fixed scope · Post-launch nights · All cities"
             return GroundedResult(
                 answer=(
@@ -195,6 +256,8 @@ def answer_question_deterministic(
                 },
             )
 
+        weekly = data("weekly_forecast.csv").sort_values("forecast_week")
+        scores = data("forecast_model_comparison.csv").sort_values(["selection_rank", "horizon_days"])
         orders = weekly.forecast_orders.sum()
         contrib = weekly.projected_final_contribution_inr.sum()
         gap = weekly.order_gap_to_break_even.sum()
@@ -323,7 +386,6 @@ def answer_question_deterministic(
         r"\b(orders?|deliver(?:y|ies)|gmv|revenue|profit(?:ability|able)?|unprofitable|contributions?|margins?|costs?|aov|on[- ]?time|punctual|refunds?|night|day|bengaluru|bangalore|mumbai|gurugram|gurgaon|hyderabad|zippto)\b",
         lower,
     ):
-        m = summarize(filters, False)
         # Special helpful comparison when asking why night delivery is unprofitable
         if re.search(r"\b(why|unprofitable|lose|loss|cover costs)\b", lower) and filters.time_bands in (None, ("Night",)):
             night_m = summarize(
@@ -352,6 +414,7 @@ def answer_question_deterministic(
                 },
             )
 
+        m = summarize(filters, False)
         return GroundedResult(
             answer=(
                 f"Selected metrics: **{indian(m['delivered_orders'])}** delivered orders, "
@@ -399,47 +462,31 @@ def ask_zippto(
     if len(cleaned) > MAX_QUESTION_CHARS:
         return f"Please keep questions under {MAX_QUESTION_CHARS} characters.", "Validation"
 
-    # Per-session quota & rate-limit protection
-    now = time.monotonic()
-    count = st.session_state.get("chat_api_requests", 0)
-    last_ts = st.session_state.get("chat_last_request_ts", 0.0)
-    if now - last_ts < MIN_SECONDS_BETWEEN_REQUESTS:
-        return "Please wait a moment before sending another question.", "Rate limit"
-
     grounded = answer_question_deterministic(cleaned, data, summarize)
-    if not grounded.supported:
-        return _format_grounded(grounded), "Validated Data"
+    fallback = _format_grounded(grounded)
+    focus = _interpretation_focus(cleaned)
+    if not grounded.supported or not focus or genai is None:
+        return fallback, "Validated Data"
 
     api_key = _secret_or_env("GEMINI_API_KEY")
+    if not api_key:
+        return fallback, "Validated Data"
+    count = st.session_state.get("chat_api_requests", 0)
+    if count >= MAX_REQUESTS_PER_SESSION:
+        return fallback, "Quota fallback"
+    last_ts = st.session_state.get("chat_last_request_ts", float("-inf"))
+    if time.monotonic() - last_ts < MIN_SECONDS_BETWEEN_REQUESTS:
+        return fallback, "Rate limit"
+
     model = _secret_or_env("GEMINI_MODEL", DEFAULT_MODEL) or DEFAULT_MODEL
-
-    if not api_key or genai is None or count >= MAX_REQUESTS_PER_SESSION:
-        mode = "Quota fallback" if count >= MAX_REQUESTS_PER_SESSION else "Validated Data"
-        return _format_grounded(grounded), mode
-
-    try:
-        st.session_state["chat_last_request_ts"] = now
-        st.session_state["chat_api_requests"] = count + 1
-        client = genai.Client(api_key=api_key)
-        facts_block = "\n".join(f"- {k}: {v}" for k, v in grounded.figures.items())
-        prompt = (
-            f"User question: {cleaned}\n\n"
-            f"Analysis scope: {grounded.scope}\n"
-            f"Validated figures:\n{facts_block}\n\n"
-            f"Deterministic summary: {grounded.answer}\n\n"
-            "Write a clear, concise answer citing the exact validated figures and scope."
-        )
-        interaction = client.interactions.create(
-            model=model,
-            input=prompt,
-            system_instruction=SYSTEM_INSTRUCTION,
-            store=False,
-        )
-        text = (interaction.output_text or "").strip()
-        if text:
-            return f"{text}\n\n**Scope:** {grounded.scope}", f"Gemini ({model})"
-    except Exception:
-        # Graceful fallback to deterministic grounded answer on any API failure
-        pass
-
-    return _format_grounded(grounded), "Validated Data (Fallback)"
+    # Send only trusted aggregate context and a fixed interpretation instruction.
+    figures = "\n".join(f"- {key}: {value}" for key, value in grounded.figures.items())
+    prompt = f"{focus}\n\nAnalysis scope: {grounded.scope}\nValidated figures:\n{figures}\n\n{grounded.answer}"
+    with st.spinner("Ask Zippto is analyzing…"):
+        try:
+            text = _gemini_interpretation(_gemini_client(api_key), model, prompt)
+        except Exception:
+            return fallback, "Validated Data (Fallback)"
+    if text:
+        return f"{grounded.answer}\n\n{text}\n\n**Scope:** {grounded.scope}", f"Gemini ({model})"
+    return fallback, "Validated Data (Fallback)"
