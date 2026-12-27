@@ -28,6 +28,7 @@ Open the local URL printed by Streamlit. The app reads aggregate exports directl
 
 | Page | What to explore |
 |---|---|
+| Home | Project context and navigation to the analysis. |
 | Executive Overview | Orders, GMV, basket value, contribution per order, repeat rate and punctuality. Drill from city to week. |
 | Unit Economics | Revenue, fulfilment expenses, store costs and break-even scenarios. |
 | Experiment Lab | Free versus paid delivery, confidence intervals and weekly effects. |
@@ -35,6 +36,18 @@ Open the local URL printed by Streamlit. The app reads aggregate exports directl
 | Demand Forecast | Historical orders, projected demand, uncertainty and model performance. |
 
 The default covers dataset weeks 9–16. Filter by city, contiguous weeks, IST day/night band and experiment group. The public version provides exact customer counts and repeat rates only for whole four-week blocks (1–4, 5–8, 9–12, 13–16) and contiguous combinations of these blocks. Other ranges show those metrics as unavailable. Order and financial measures still use the selected weeks. Experiment estimates, cohort comparisons, daytime analysis and forecasts retain their stated scopes.
+
+## Ask Zippto — interactive data assistant
+
+Open the floating chat button at the bottom-right of any page. The assistant handles questions about orders, GMV, contribution, city performance, the fee experiment, retention and demand forecasting.
+
+- It retrieves validated figures and analysis scopes from the released aggregate exports and metric functions before optionally asking Gemini to explain them.
+- It rejects unsupported topics and respects the public customer-count filter boundaries. It does not execute model-generated SQL or read private transaction records.
+- If Gemini is unavailable, it returns deterministic answers from the same data. Response labels distinguish generated explanations from fallback answers. Generated text can still misstate a figure, so use the linked analytical reports for verification.
+
+Try asking "Why are night deliveries losing money?", "Which city has the lowest night contribution per order?" or "Did free delivery increase profitability?".
+
+To enable Gemini locally, supply `GEMINI_API_KEY` as an environment variable or through an ignored `.streamlit/secrets.toml` file. Optionally set `GEMINI_MODEL` to a model available to your API account. For deployment, configure these in Streamlit Community Cloud secrets. Never commit keys. The app also works without an API key. Per-session request limits help manage usage but are not an application-wide quota.
 
 ## Method and reproducibility
 
