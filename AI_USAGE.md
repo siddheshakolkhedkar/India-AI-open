@@ -88,3 +88,12 @@
 1. Reconciled 56 complete IST dates and 29,343 cleaned night deliveries to the Phase 4 store-night calendar. Compared four models on expanding-window 7- and 14-day forecasts and separately scored one 28-day holdout.
 2. Selected the trailing seven-day moving average by mean short-horizon WAPE, refit it on all 56 days, and simulated 20,000 paths with a seeded weekly residual bootstrap. Calculated weekly bands from simulated totals and applied the observed Phase 4 contribution and fixed-cost parameters.
 3. Independently reproduced the moving-average recursion and weekly totals and exercised all four model simulation paths. Two runs produced identical files and 45 existing inputs and outputs kept their hashes. All 47 existing tests passed.
+
+## 2026-12-27
+
+### Frontend refinement and Ask the Data bonus
+
+1. Used Antigravity with the UI/UX Pro Max and UI Animation skills to refine the dashboard with a minimal landing page, text branding, top navigation, accessible filters and a consistent pastel background. The user reviewed the interface and rejected several background treatments. Automated rendering checks did not establish that the attempted moving shapes were visible; the final design retains the accepted background.
+2. Implemented Ask Zippto as a floating chat widget. The backend retrieves figures from allowlisted aggregate exports and validated metric functions, then optionally uses the Gemini Interactions API for natural-language explanations. It preserves scope and customer-count restrictions, rejects unsupported queries, reads credentials from environment variables or Streamlit secrets, and returns deterministic answers on API failures.
+3. Antigravity's first accuracy checks failed and the retrieval logic was revised. The final reported tests covered nine cases across orders, contribution, cities, A/B lift, retention, aligned filter ranges, forecast and unsupported input, plus simulated API failure. AppTest reported navigation and chat-history persistence across all six pages. The user confirmed that the chatbot worked during local testing and checked the deployed dashboard.
+4. Reviewed the published chatbot implementation and documentation. The model receives retrieved aggregate figures and is instructed to cite them, but its generated wording is not independently verified for every response. Use the official answer table and validated reports to check the figures. The user reported some latency and chose to retain the working release for submission.
