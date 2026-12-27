@@ -19,9 +19,19 @@ def _close_chat() -> None:
     st.session_state["chat_open"] = False
 
 
-def _format_inline_bold(text: str) -> str:
-    escaped = escape(text)
-    return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped).replace("\n", "<br>")
+def _format_reply(text: str) -> str:
+    # The existing HTML bubbles need inline formatting rendered before being displayed.
+    text = re.sub(r"\\+r?\\+n|\\+n", "\n", text)
+    text = re.sub(r"\\+([*_\x60#.!()+>\[\]-])|\\+(?=\r?$)", r"\1", text, flags=re.MULTILINE)
+    text = re.sub(r"(?m)^\s*#{1,6}\s+", "", text)
+    text = re.sub(r"(?m)^ *[*-] +", "• ", text)
+    text = escape(text)
+    text = re.sub(r"\*\*([^*\n]+)\*\*|(?<!\w)__([^_\n]+)__(?!\w)",
+                  lambda match: f"<strong>{match[1] or match[2]}</strong>", text)
+    text = re.sub(r"\*(?=\S)([^*\n]+?)\*|(?<!\w)_(?=\S)([^_\n]+?)_(?!\w)",
+                  lambda match: f"<em>{match[1] or match[2]}</em>", text)
+    text = re.sub(r"[*`]", "", text)
+    return text.replace("\r\n", "\n").replace("\n", "<br>")
 
 
 def _queue_question(question: str | None = None) -> None:
@@ -34,8 +44,13 @@ def _render_message(msg: dict) -> None:
     if msg["role"] == "user":
         html = f'<div class="chat-msg-user">{escape(msg["text"])}</div>'
     else:
-        body = _format_inline_bold(msg["text"])
-        meta = f'<div class="chat-msg-meta">{escape(msg["mode"])}</div>' if msg.get("mode") else ""
+        body = _format_reply(msg["text"])
+        mode = msg.get("mode", "")
+        if mode.startswith("Gemini"):
+            mode = "Gemini + Validated Data"
+        elif mode in {"Validated Data (Fallback)", "Quota fallback", "Rate limit"}:
+            mode = "Validated Data"
+        meta = f'<div class="chat-msg-meta">{escape(mode)}</div>' if mode else ""
         html = f'<div class="chat-msg-bot">{body}{meta}</div>'
     st.markdown(html, unsafe_allow_html=True)
 
